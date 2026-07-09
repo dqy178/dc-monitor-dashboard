@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>数据中心运行监控大屏</title>
+<script src="http://127.0.0.1:5000/static/echarts.min.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    background: radial-gradient(ellipse at top, #0e2138 0%, #060c1a 70%);
+    color: #cfe6ff; font-family: "Microsoft YaHei", "PingFang SC", Arial, sans-serif;
+    overflow-x: hidden;
+  }
+  .header {
+    height: 64px; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 24px; border-bottom: 1px solid rgba(64,158,255,.25);
+    background: linear-gradient(90deg, rgba(12,33,56,.9), rgba(8,20,40,.4));
+  }
+  .header h1 {
+    font-size: 26px; letter-spacing: 4px; font-weight: 700;
+    background: linear-gradient(90deg,#7fd3ff,#fff,#7fd3ff);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .header .right { font-size: 14px; color: #8fb8e6; display: flex; gap: 24px; align-items: center; }
+  .header .clock { font-size: 18px; color: #7fd3ff; font-variant-numeric: tabular-nums; }
+  .wrap { padding: 12px; }
+  .kpis { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; margin-bottom: 12px; }
+  .kpi {
+    background: linear-gradient(135deg, rgba(20,50,86,.55), rgba(10,26,48,.55));
+    border: 1px solid rgba(64,158,255,.25); border-radius: 8px; padding: 14px 16px;
+    position: relative; overflow: hidden;
+  }
+  .kpi::before { content:''; position:absolute; left:0; top:0; width:4px; height:100%;
+    background: #36cfff; box-shadow: 0 0 12px #36cfff; }
+  .kpi .label { font-size: 13px; color: #8fb8e6; }
+  .kpi .value { font-size: 30px; font-weight: 700; color: #fff; margin-top: 6px; font-variant-numeric: tabular-nums; }
+  .kpi .value small { font-size: 14px; color: #8fb8e6; font-weight: 400; }
+  .kpi.warn .value { color: #ff7a59; }
+  .kpi.warn::before { background: #ff7a59; box-shadow: 0 0 12px #ff7a59; }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .panel {
+    background: rgba(10,26,48,.5); border: 1px solid rgba(64,158,255,.2);
+    border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column;
+    min-height: 260px;
+  }
+  .panel h3 { font-size: 15px; color: #9fd4ff; font-weight: 600; margin-bottom: 6px;
+    border-left: 3px solid #36cfff; padding-left: 8px; }
+  .chart { flex: 1; width: 100%; }
+  .panel.wide { grid-column: span 2; }
+  .alerts { flex:1; overflow-y: auto; }
+  .alert-item { display:flex; justify-content:space-between; align-items:center;
+    padding: 8px 10px; margin-bottom: 6px; border-radius: 6px; font-size: 13px;
+    background: rgba(255,122,89,.12); border: 1px solid rgba(255,122,89,.3); }
+  .alert-item.sev { background: rgba(255,60,60,.18); border-color: rgba(255,60,60,.5); }
+  .alert-item .host { color:#fff; font-weight:600; }
+  .alert-item .txt { color:#ffd9cc; }
+  .badge { font-size:11px; padding:1px 8px; border-radius:10px; }
+  .badge.warn { background:#ff7a59; color:#fff; }
+  .badge.sev { background:#ff3c3c; color:#fff; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  thead th { color:#7fd3ff; text-align:left; padding:6px 8px; border-bottom:1px solid rgba(64,158,255,.3);
+    position: sticky; top: 0; background: rgba(10,26,48,.95); }
+  tbody td { padding: 5px 8px; border-bottom: 1px solid rgba(64,158,255,.08); }
+  .table-wrap { flex:1; overflow-y:auto; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; }
+  .ok { background:#36ff9e; } .mid { background:#ffd23f; } .bad { background:#ff5c5c; }
+  select { background: rgba(10,26,48,.9); color:#cfe6ff; border:1px solid rgba(64,158,255,.4);
+    border-radius:4px; padding:4px 8px; font-size:13px; }
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-thumb { background: rgba(64,158,255,.35); border-radius: 3px; }
+</style>
+</head>
+<body>
+  <div class="header">
+    <h1>数据中心运行监控大屏</h1>
+    <div class="right">
+      <span>数据更新：<span id="updTime">--</span></span>
+      <span class="clock" id="clock">--:--:--</span>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <div class="kpis">
+      <div class="kpi"><div class="label">主机总数</div><div class="value" id="kHost">--<small> 台</small></div></div>
+      <div class="kpi"><div class="label">平均 CPU 使用率</div><div class="value" id="kCpu">--<small> %</small></div></div>
+      <div class="kpi"><div class="label">平均内存使用率</div><div class="value" id="kMem">--<small> %</small></div></div>
+      <div class="kpi"><div class="label">平均磁盘利用率</div><div class="value" id="kDisk">--<small> %</small></div></div>
+      <div class="kpi"><div class="label">平均系统负载</div><div class="value" id="kLoad">--</div></div>
+      <div class="kpi warn"><div class="label">实时告警数</div><div class="value" id="kAlert">--<small> 条</small></div></div>
+    </div>
+
+    <div class="grid">
+      <div class="panel wide"><h3>CPU 使用率趋势</h3><div class="chart" id="cCpu"></div></div>
+      <div class="panel"><h3>各机房主机分布</h3><div class="chart" id="cLoc"></div></div>
+      <div class="panel"><h3>各负责人主机数</h3><div class="chart" id="cOwner"></div></div>
+
+      <div class="panel wide"><h3>内存使用率趋势</h3><div class="chart" id="cMem"></div></div>
+      <div class="panel"><h3>服务器型号分布</h3><div class="chart" id="cModel"></div></div>
+      <div class="panel"><h3>磁盘利用率 TOP10</h3><div class="chart" id="cDiskTop"></div></div>
+
+      <div class="panel wide"><h3>网络流量趋势 (MB/s)</h3><div class="chart" id="cNet"></div></div>
+      <div class="panel"><h3>磁盘利用率趋势</h3><div class="chart" id="cDiskTrend"></div></div>
+      <div class="panel"><h3>各磁盘设备平均利用率</h3><div class="chart" id="cDiskDev"></div></div>
+
+      <div class="panel">
+        <h3>实时告警</h3>
+        <div class="alerts" id="cAlerts"></div>
+      </div>
+      <div class="panel">
+        <h3>单主机趋势监控
+          <select id="hostSel" style="float:right"></select>
+        </h3>
+        <div class="chart" id="cHost"></div>
+      </div>
+      <div class="panel wide">
+        <h3>主机运行明细</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>主机</th><th>负责人</th><th>机房</th><th>CPU%</th><th>内存%</th><th>磁盘%</th><th>负载</th></tr></thead>
+            <tbody id="hostBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+const BASE = "http://127.0.0.1:5000";
+const C = { axis:'#8fb8e6', split:'rgba(64,158,255,.12)', line:'#36cfff' };
+function baseGrid(extra){ return Object.assign({left:48,right:18,top:20,bottom:30}, extra||{}); }
+function axisStyle(){ return {
+  axisLine:{lineStyle:{color:C.axis}}, axisLabel:{color:C.axis,fontSize:11},
+  splitLine:{lineStyle:{color:C.split}}, axisTick:{show:false} }; }
+
+const charts = {};
+function mk(id){ const c = echarts.init(document.getElementById(id)); charts[id]=c; return c; }
+['cCpu','cLoc','cOwner','cMem','cModel','cDiskTop','cNet','cDiskTrend','cDiskDev','cHost'].forEach(mk);
+
+function tooltip(){ return { trigger:'axis', backgroundColor:'rgba(8,20,40,.92)', borderColor:C.line, textStyle:{color:'#cfe6ff'} }; }
+
+async function get(url){ try { const r = await fetch(BASE+url); if(!r.ok) throw new Error('HTTP '+r.status); return await r.json(); } catch(e){ showErr('接口请求失败：'+url+' -> '+e.message); throw e; } }
+
+function showErr(msg){
+  let el = document.getElementById('errbar');
+  if(!el){ el = document.createElement('div'); el.id='errbar';
+    el.style.cssText='position:fixed;left:0;right:0;bottom:0;background:#b3201f;color:#fff;'+
+      'padding:8px 14px;font-size:13px;z-index:9999;';
+    document.body.appendChild(el); }
+  el.textContent = '⚠ '+msg+'（请确认 app.py 已运行，并用 http://127.0.0.1:5000 打开）';
+}
+
+const lineOpt = (x,y,name,color)=>({
+  tooltip:tooltip(), grid:baseGrid(),
+  xAxis:Object.assign({type:'category',data:x},axisStyle()),
+  yAxis:Object.assign({type:'value'},axisStyle()),
+  series:[{name,type:'line',smooth:true,showSymbol:false,data:y,
+    lineStyle:{width:2,color:color||C.line},
+    areaStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[
+      {offset:0,color:(color||C.line)+'66'},{offset:1,color:(color||C.line)+'05'}])}}]
+});
+
+function renderKpis(){
+  get('/api/overview').then(d=>{
+    document.getElementById('kHost').innerHTML = d.total_hosts+'<small> 台</small>';
+    document.getElementById('kCpu').innerHTML = d.avg_cpu+'<small> %</small>';
+    document.getElementById('kMem').innerHTML = d.avg_mem+'<small> %</small>';
+    document.getElementById('kDisk').innerHTML = (d.avg_disk??'--')+'<small> %</small>';
+    document.getElementById('kLoad').textContent = d.avg_load;
+    document.getElementById('kAlert').innerHTML = d.alert_count+'<small> 条</small>';
+    document.getElementById('updTime').textContent = d.latest_ts;
+    if(d.avg_cpu>=80) document.getElementById('kCpu').parentElement.classList.add('warn');
+  });
+}
+
+function renderCpu(){
+  get('/api/trend?metric=cpu_usage').then(d=>{
+    charts.cCpu.setOption(lineOpt(d.x,d.y,'CPU使用率','#36cfff'));
+  });
+}
+function renderMem(){
+  get('/api/mem-trend').then(d=>{
+    charts.cMem.setOption(lineOpt(d.x,d.y,'内存使用率','#ffd23f'));
+  });
+}
+function renderNet(){
+  get('/api/net-trend').then(d=>{
+    charts.cNet.setOption({
+      tooltip:tooltip(), grid:baseGrid(),
+      legend:{data:['入流量','出流量'],textStyle:{color:C.axis},top:0},
+      xAxis:Object.assign({type:'category',data:d.x},axisStyle()),
+      yAxis:Object.assign({type:'value'},axisStyle()),
+      series:[
+        {name:'入流量',type:'line',smooth:true,showSymbol:false,data:d.net_in,
+         lineStyle:{color:'#36ff9e'},areaStyle:{color:'rgba(54,255,158,.12)'}},
+        {name:'出流量',type:'line',smooth:true,showSymbol:false,data:d.net_out,
+         lineStyle:{color:'#ff7a59'},areaStyle:{color:'rgba(255,122,89,.12)'}}
+      ]});
+  });
+}
+function renderDiskTrend(){
+  get('/api/disk-trend').then(d=>{
+    charts.cDiskTrend.setOption(lineOpt(d.x,d.y,'磁盘利用率','#b98cff'));
+  });
+}
+function pieOpt(names,values,colors){
+  return { tooltip:{trigger:'item',backgroundColor:'rgba(8,20,40,.92)',textStyle:{color:'#cfe6ff'}},
+    legend:{type:'scroll',orient:'vertical',right:6,top:10,textStyle:{color:C.axis,fontSize:11}},
+    series:[{type:'pie',radius:['40%','68%'],center:['38%','55%'],
+      itemStyle:{borderColor:'#0a1a30',borderWidth:2},
+      label:{color:'#cfe6ff',fontSize:11,formatter:'{b}\n{d}%'},
+      data:names.map((n,i)=>({name:n,value:values[i]}))}]};
+}
+function renderLoc(){ get('/api/location-dist').then(d=>charts.cLoc.setOption(pieOpt(d.names,d.values))); }
+function renderOwner(){ get('/api/owner-dist').then(d=>charts.cOwner.setOption(pieOpt(d.names,d.values))); }
+function renderModel(){ get('/api/model-dist').then(d=>charts.cModel.setOption(pieOpt(d.names,d.values))); }
+function renderDiskTop(){
+  get('/api/disk-util-top?limit=10').then(d=>{
+    charts.cDiskTop.setOption({
+      tooltip:tooltip(), grid:baseGrid({left:70,right:40}),
+      xAxis:Object.assign({type:'value'},axisStyle()),
+      yAxis:Object.assign({type:'category',data:d.hosts.slice().reverse()},axisStyle()),
+      series:[{type:'bar',data:d.util.slice().reverse(),
+        itemStyle:{color:new echarts.graphic.LinearGradient(0,0,1,0,[
+          {offset:0,color:'#1f6fff'},{offset:1,color:'#36cfff'}]),borderRadius:3},
+        label:{show:true,position:'right',color:'#cfe6ff',formatter:'{c}%'}}]
+    });
+  });
+}
+function renderDiskDev(){
+  get('/api/disk-device').then(d=>{
+    charts.cDiskDev.setOption({
+      tooltip:tooltip(), grid:baseGrid(),
+      xAxis:Object.assign({type:'category',data:d.devices},axisStyle()),
+      yAxis:Object.assign({type:'value',max:100},axisStyle()),
+      series:[{type:'bar',data:d.util,
+        itemStyle:{color:new echarts.graphic.LinearGradient(0,1,0,0,[
+          {offset:0,color:'#1f6fff'},{offset:1,color:'#b98cff'}]),borderRadius:[4,4,0,0]},
+        label:{show:true,position:'top',color:'#cfe6ff',formatter:'{c}%'}}]
+    });
+  });
+}
+function renderAlerts(){
+  get('/api/alerts').then(list=>{
+    const el = document.getElementById('cAlerts');
+    if(!list.length){ el.innerHTML='<div style="color:#36ff9e;padding:10px">✓ 当前无告警</div>'; return; }
+    el.innerHTML = list.map(a=>{
+      const cls = a.level==='严重'?'sev':'';
+      const bcls = a.level==='严重'?'sev':'warn';
+      return `<div class="alert-item ${cls}">
+        <span><span class="host">${a.hostid}</span> <span class="txt">${a.text}</span></span>
+        <span class="badge ${bcls}">${a.level}</span></div>`;
+    }).join('');
+  });
+}
+function dot(v,w){ return v==null?'':(v>=w?'<span class="dot bad"></span>':(v>=w*0.7?'<span class="dot mid"></span>':'<span class="dot ok"></span>')); }
+function renderHostTable(){
+  get('/api/hosts').then(rows=>{
+    const sel = document.getElementById('hostSel');
+    const cur = sel.value;
+    sel.innerHTML = rows.map(r=>`<option value="${r.hostid}">${r.hostid}</option>`).join('');
+    if(cur) sel.value = cur;
+    document.getElementById('hostBody').innerHTML = rows.map(r=>{
+      return `<tr>
+        <td>${r.hostid}</td><td>${r.owner}</td><td>${r.location1}/${r.location2}</td>
+        <td>${dot(r.cpu_usage,80)}${r.cpu_usage??'--'}</td>
+        <td>${dot(r.mem_pct,85)}${r.mem_pct??'--'}</td>
+        <td>${dot(r.disk_util,85)}${r.disk_util??'--'}</td>
+        <td>${r.load1??'--'}</td></tr>`;
+    }).join('');
+    if(!sel.dataset.bound){
+      sel.addEventListener('change', renderHostTrend); sel.dataset.bound='1';
+    }
+    renderHostTrend();
+  });
+}
+function renderHostTrend(){
+  const hid = document.getElementById('hostSel').value;
+  if(!hid) return;
+  get('/api/host-trend?host='+hid).then(d=>{
+    charts.cHost.setOption({
+      tooltip:tooltip(), grid:baseGrid({top:34}),
+      legend:{data:['CPU%','负载','入流量','出流量'],textStyle:{color:C.axis},top:0},
+      xAxis:Object.assign({type:'category',data:d.x},axisStyle()),
+      yAxis:Object.assign({type:'value'},axisStyle()),
+      series:[
+        {name:'CPU%',type:'line',smooth:true,showSymbol:false,data:d.cpu,lineStyle:{color:'#36cfff'}},
+        {name:'负载',type:'line',smooth:true,showSymbol:false,data:d.load1,lineStyle:{color:'#ffd23f'}},
+        {name:'入流量',type:'line',smooth:true,showSymbol:false,data:d.net_in,lineStyle:{color:'#36ff9e'}},
+        {name:'出流量',type:'line',smooth:true,showSymbol:false,data:d.net_out,lineStyle:{color:'#ff7a59'}}
+      ]});
+  });
+}
+
+function clock(){ const n=new Date();
+  document.getElementById('clock').textContent = n.toLocaleString('zh-CN',{hour12:false}); }
+
+function loadAll(){
+  renderKpis(); renderCpu(); renderMem(); renderNet(); renderDiskTrend();
+  renderLoc(); renderOwner(); renderModel(); renderDiskTop(); renderDiskDev();
+  renderAlerts(); renderHostTable();
+}
+
+window.addEventListener('resize', ()=>Object.values(charts).forEach(c=>c.resize()));
+loadAll();
+clock(); setInterval(clock,1000);
+setInterval(loadAll, 30000);
+</script>
+</body>
+</html>
